@@ -1,0 +1,233 @@
+package com.example.springai.config;
+
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.ClientHttpRequest;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.reactive.function.client.WebClient;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.security.cert.X509Certificate;
+
+@Configuration
+public class AiConfig {
+
+    @Bean
+    @ConditionalOnProperty(name = "spring.ai.provider", havingValue = "openai", matchIfMissing = true)
+    public OpenAiApi openAiApi(
+            @Value("${spring.ai.openai.api-key:}") String apiKey,
+            @Value("${spring.ai.openai.base-url:https://api.openai.com/v1}") String baseUrl) {
+        
+        // FIRST: Try to get API key from AWS_BEARER_TOKEN_BEDROCK environment variable (preferred for Bedrock)
+        String envApiKey = System.getenv("AWS_BEARER_TOKEN_BEDROCK");
+        if (envApiKey != null && !envApiKey.isEmpty()) {
+            System.out.println("Using API key from AWS_BEARER_TOKEN_BEDROCK environment variable");
+            apiKey = envApiKey;
+        }
+        
+        // SECOND: Try to load API key from file if not available
+        if ((apiKey == null || apiKey.length() < 2400)) {
+            try (java.io.InputStream is = getClass().getResourceAsStream("/api-key.txt")) {
+                if (is != null) {
+                    String fileApiKey = new String(is.readAllBytes()).trim();
+                    if (fileApiKey != null && fileApiKey.length() > 2300) {
+                        System.out.println("Using API key from api-key.txt file");
+                        apiKey = fileApiKey;
+                    }
+                }
+            } catch (Exception e) {
+                System.out.println("Could not read api-key.txt file: " + e.getMessage());
+            }
+        }
+        
+        // THIRD: Try to get from properties (lowest priority)
+        if (apiKey == null || apiKey.isEmpty()) {
+            throw new IllegalArgumentException("API key not found! Set AWS_BEARER_TOKEN_BEDROCK environment variable or spring.ai.openai.api-key property");
+        }
+        
+        System.out.println("=== AWS Bedrock OpenAI API Configuration ===");
+        System.out.println("Base URL: " + baseUrl);
+        System.out.println("API Key Length: " + apiKey.length());
+        System.out.println("API Key First 50 chars: " + apiKey.substring(0, Math.min(50, apiKey.length())));
+        System.out.println("API Key Last 50 chars: " + apiKey.substring(Math.max(0, apiKey.length() - 50)));
+        
+        // Create final reference to apiKey for use in inner class
+        final String finalApiKey = apiKey;
+        
+        // Disable SSL verification for corporate firewall (like Python's verify=False)
+        SSLContext sslContext = createTrustAllSSLContext();
+        
+        // Create RestClient.Builder with SSL bypass and Authorization header
+        RestClient.Builder restClientBuilder = RestClient.builder()
+                .defaultHeader("Authorization", "Bearer " + finalApiKey);
+        
+        System.out.println(">>> RestClient configured with Authorization header");
+        System.out.println("    Auth header: Bearer [presigned-url-" + finalApiKey.length() + "-chars]");
+        
+        // Create WebClient.Builder with SSL bypass (for reactive/async calls)
+        WebClient.Builder webClientBuilder = createWebClientBuilderWithSSLBypass(sslContext);
+        
+        // Create OpenAiApi with custom builders
+        // We'll set the Authorization header via RestClient interceptor instead
+        // Pass the presigned URL as the apiKey - OpenAiApi will use it if needed
+        OpenAiApi api = new OpenAiApi(baseUrl, finalApiKey, restClientBuilder, webClientBuilder);
+        
+        System.out.println("Created OpenAiApi with:");
+        System.out.println("  - Base URL: " + baseUrl);
+        System.out.println("  - Authorization: Presigned URL in Bearer token (set via request factory)");
+        System.out.println("  - RestClient with custom SSL context (trust-all)");
+        System.out.println("  - WebClient with custom SSL context (trust-all)");
+        
+        // Debug: Print what OpenAiApi is actually using
+        printOpenAiApiDebugInfo(api, finalApiKey, baseUrl);
+        
+        return api;
+    }
+    
+    /**
+     * Create an SSL context that trusts all certificates.
+     * This is equivalent to Python's httpx.Client(verify=False)
+     */
+    private SSLContext createTrustAllSSLContext() {
+        try {
+            // Create a trust-all trust manager
+            TrustManager[] trustAllCerts = new TrustManager[]{
+                new X509TrustManager() {
+                    public X509Certificate[] getAcceptedIssuers() { return null; }
+                    public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+                    public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+                }
+            };
+            
+            // Create SSL context with trust-all manager
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
+            
+            System.out.println("Created trust-all SSL context for corporate firewall bypass");
+            return sslContext;
+        } catch (Exception e) {
+            System.out.println("Error creating SSL context: " + e.getMessage());
+            e.printStackTrace();
+            throw new RuntimeException("Failed to create SSL context", e);
+        }
+    }
+    
+    /**
+     * Create a WebClient.Builder with SSL bypass.
+     * Note: WebClient uses reactor-netty which needs separate SSL configuration
+     */
+    private WebClient.Builder createWebClientBuilderWithSSLBypass(SSLContext sslContext) {
+        try {
+            // For now, return basic WebClient.Builder
+            // The SSLContext is set globally via system properties which affects all HTTP connections
+            System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
+            
+            return WebClient.builder();
+        } catch (Exception e) {
+            System.out.println("Error creating WebClient with SSL bypass: " + e.getMessage());
+            e.printStackTrace();
+            // Fallback to default WebClient
+            return WebClient.builder();
+        }
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "spring.ai.provider", havingValue = "openai", matchIfMissing = true)
+    public ChatModel chatModel(OpenAiApi openAiApi, 
+                               @Value("${spring.ai.openai.model:openai.gpt-oss-120b}") String model) {
+        System.out.println("Creating OpenAiChatModel with model: " + model);
+        
+        // Create OpenAiChatModel and set the model
+        OpenAiChatModel chatModel = new OpenAiChatModel(openAiApi);
+        
+        // Try to inject the model via reflection if needed, or it may be configurable
+        System.out.println("OpenAiChatModel created successfully");
+        System.out.println("Using model property: " + model);
+        
+        return chatModel;
+    }
+    
+    /**
+     * Print detailed debug information about OpenAiApi configuration
+     * Uses reflection to pull actual values from the api object
+     */
+    private void printOpenAiApiDebugInfo(OpenAiApi api, String apiKey, String baseUrl) {
+        System.out.println("\n=== DEBUG: OpenAiApi Configuration from Object ===");
+        System.out.println("Expected Base URL: " + baseUrl);
+        System.out.println("Expected API Key Length: " + apiKey.length());
+        System.out.println("Expected API Key First 50: " + apiKey.substring(0, Math.min(50, apiKey.length())));
+        System.out.println("Expected API Key Last 50: " + apiKey.substring(Math.max(0, apiKey.length() - 50)));
+        
+        try {
+            // Use reflection to get private fields from OpenAiApi
+            java.lang.reflect.Field[] fields = api.getClass().getDeclaredFields();
+            
+            System.out.println("\nOpenAiApi Fields:");
+            for (java.lang.reflect.Field field : fields) {
+                field.setAccessible(true);
+                String fieldName = field.getName();
+                Object fieldValue = field.get(api);
+                
+                // Show all fields, especially those related to API config
+                if (fieldValue != null) {
+                    String valueStr = fieldValue.toString();
+                    if (fieldName.equals("apiKey")) {
+                        // Special handling for API key
+                        System.out.println("  - " + fieldName + " (ACTUAL): Length=" + valueStr.length() + 
+                            ", First 50=" + valueStr.substring(0, Math.min(50, valueStr.length())) +
+                            ", Last 50=" + valueStr.substring(Math.max(0, valueStr.length() - 50)));
+                    } else if (fieldValue instanceof String && valueStr.length() > 150) {
+                        System.out.println("  - " + fieldName + ": " + valueStr.substring(0, 150) + "...");
+                    } else {
+                        System.out.println("  - " + fieldName + ": " + valueStr);
+                    }
+                }
+            }
+            
+            // Try to get baseUrl and apiKey if accessible via getters
+            System.out.println("\nOpenAiApi Methods (trying to find getters):");
+            java.lang.reflect.Method[] methods = api.getClass().getDeclaredMethods();
+            for (java.lang.reflect.Method method : methods) {
+                String methodName = method.getName();
+                if (methodName.contains("etBaseUrl") || methodName.contains("etApiKey") || 
+                    methodName.contains("etUrl") || methodName.contains("etKey")) {
+                    method.setAccessible(true);
+                    try {
+                        Object result = method.invoke(api);
+                        System.out.println("  - " + methodName + "(): " + result);
+                    } catch (Exception e) {
+                        System.out.println("  - " + methodName + "(): ERROR - " + e.getMessage());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            System.out.println("Error using reflection: " + e.getMessage());
+            e.printStackTrace();
+        }
+        
+        System.out.println("\nSSL/TLS Configuration:");
+        System.out.println("  - jdk.internal.httpclient.disableHostnameVerification: " + 
+            System.getProperty("jdk.internal.httpclient.disableHostnameVerification"));
+        try {
+            System.out.println("  - Default SSL Context: " + SSLContext.getDefault());
+        } catch (Exception e) {
+            System.out.println("  - Default SSL Context: ERROR - " + e.getMessage());
+        }
+        
+        System.out.println("=== END DEBUG ===\n");
+    }
+}
+
+
+

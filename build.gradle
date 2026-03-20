@@ -1,0 +1,52 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.4.0'
+    id 'io.spring.dependency-management' version '1.1.4'
+}
+
+group = 'com.example'
+version = '1.0.0'
+sourceCompatibility = '17'
+
+repositories {
+    mavenCentral()
+    maven { url 'https://repo.spring.io/milestone' }
+    maven { url 'https://repo.spring.io/snapshot' }
+    maven {
+        name = 'Central Portal Snapshots'
+        url = 'https://central.sonatype.com/repository/maven-snapshots/'
+    }
+}
+
+dependencies {
+    // Spring AI BOM - using milestone version
+    implementation platform('org.springframework.ai:spring-ai-bom:1.0.0-M1')
+    
+    // Spring Boot Web Starter
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    
+    // Spring AI - Multiple provider support
+    // OpenAI support
+    implementation('org.springframework.ai:spring-ai-openai') {
+        exclude group: 'org.springframework.cloud', module: 'spring-cloud-function-context'
+    }
+    
+    // AWS Bedrock support (Spring AI BOM manages AWS SDK versions)
+    implementation('org.springframework.ai:spring-ai-bedrock') {
+        exclude group: 'org.springframework.cloud', module: 'spring-cloud-function-context'
+    }
+    
+    // Lombok for reducing boilerplate
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+    
+    // Spring Boot DevTools
+    developmentOnly 'org.springframework.boot:spring-boot-devtools'
+    
+    // Testing
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

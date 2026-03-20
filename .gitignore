@@ -1,0 +1,63 @@
+# Gradle
+.gradle/
+build/
+gradle-wrapper.jar
+.gradletasknamecache
+
+# IDE
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# Compiled classes
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Spring Boot
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+
+# Environment & Credentials
+.env
+.env.local
+api-key.txt
+application.properties.local
+*.pem
+*.key
+
+# Dependencies
+node_modules/
+npm-debug.log
+
+# Temporary files
+*.tmp
+tmp/
+temp/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/

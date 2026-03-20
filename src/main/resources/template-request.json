@@ -1,0 +1,6 @@
+{
+  "prompt": "Tell me the names of 5 movies whose soundtrack was composed by {composer}",
+  "params": {
+    "composer": "John Williams"
+  }
+}
